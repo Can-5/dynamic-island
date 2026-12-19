@@ -1,0 +1,1243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="dark" />
+<title>Dynamic Island</title>
+<style>
+  /* ========================================================================
+     Reset & base
+     ======================================================================== */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #000000;
+    color: #ffffff;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+                 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-weight: 400;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body { position: relative; }
+
+  /* subtle ambient grid so the black island isn't floating on pure nothing */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(circle at 50% 0%, rgba(255,255,255,0.02) 0%, transparent 55%),
+      linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(0,0,0,0) 40%, rgba(0,0,0,0) 60%, rgba(255,255,255,0.01) 100%);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  /* ========================================================================
+     Island stage (top center, fixed)
+     ======================================================================== */
+  .island-stage {
+    position: fixed;
+    top: env(safe-area-inset-top, 16px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    z-index: 1000;
+    pointer-events: none;
+  }
+
+  /* ========================================================================
+     The pill (glassmorphism, deep black OLED)
+     ======================================================================== */
+  .island {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* spring-driven size */
+    width: var(--iw, 128px);
+    height: var(--ih, 36px);
+    min-height: 36px;
+    background: var(--ibg, rgba(10, 10, 10, 0.82));
+    border: var(--iborder, 1px solid rgba(255,255,255,0.09));
+    border-radius: var(--ir, 18px);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    box-shadow:
+      0 8px 32px rgba(0,0,0,0.55),
+      0 0 0 1px rgba(255,255,255,0.04) inset,
+      0 1px 2px rgba(255,255,255,0.06) inset,
+      0 0 20px rgba(255,255,255,0.03);
+    overflow: hidden;
+    pointer-events: auto;
+    cursor: pointer;
+    transition: none; /* driven by spring */
+    will-change: width, height, border-radius;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .island:active { transform: translateX(-50%) scale(0.985); }
+
+  /* highlight rim on the top edge for the "glass" look */
+  .island::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* ========================================================================
+     Collapsed indicator (the pill "dot" when idle)
+     ======================================================================== */
+  .indicator {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 8px; height: 8px;
+    background: #0a0a0a;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.06) inset;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  /* ========================================================================
+     Content viewport (clips expanding content)
+     ======================================================================== */
+  .viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    clip-path: inset(0 round var(--ir, 18px));
+  }
+
+  /* ========================================================================
+     Panels (absolute, full-bleed inside pill)
+     ======================================================================== */
+  .panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 14px;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px);
+    transition: opacity 0.22s ease, transform 0.22s ease;
+    color: #fff;
+    text-align: center;
+  }
+  .panel.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+
+  /* common panel internals */
+  .panel .tag {
+    font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: rgba(255,255,255,0.55); font-weight: 600;
+    margin-top: 2px;
+  }
+  .panel .title {
+    font-size: 17px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em;
+  }
+  .panel .subtitle {
+    font-size: 13px; font-weight: 400; color: rgba(255,255,255,0.72);
+    line-height: 1.35;
+  }
+  .panel .hint {
+    font-size: 11.5px; color: rgba(255,255,255,0.5); margin-top: 6px;
+  }
+
+  /* ========================================================================
+     Expanded state (time/date + toggles)
+     ======================================================================== */
+  .panel-expanded { flex-direction: column; padding: 12px 16px; gap: 10px; }
+  .exp-row { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+  .exp-time { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .exp-date { font-size: 13px; color: rgba(255,255,255,0.65); font-weight: 500; }
+  .exp-toggles { display: flex; gap: 10px; }
+  .exp-toggle {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 10px; border-radius: 10px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: #fff; font-size: 13px; font-weight: 500;
+    cursor: pointer;
+  }
+  .exp-toggle:hover { background: rgba(255,255,255,0.12); }
+  .exp-toggle .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+  /* ========================================================================
+     Music panel
+     ======================================================================== */
+  .panel-music { padding: 12px 14px; gap: 10px; justify-content: center; }
+  .music-cover {
+    width: 56px; height: 56px; border-radius: 14px;
+    background: linear-gradient(135deg, #1a1a1a, #0a0a0a);
+    border: 1px solid rgba(255,255,255,0.10);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    display: grid; place-items: center;
+    overflow: hidden;
+  }
+  .music-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .music-cover .fallback {
+    width: 22px; height: 22px; background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-radius: 6px; mask: none; -webkit-mask: none;
+  }
+  .music-cover .fallback::after {
+    content: "♪"; font-size: 16px; line-height: 1;
+  }
+  .music-info { min-width: 0; text-align: left; flex: 1; }
+  .music-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .music-artist { font-size: 12.5px; color: rgba(255,255,255,0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .music-bar { height: 4px; width: 100%; background: rgba(255,255,255,0.10); border-radius: 2px; overflow: hidden; margin-top: 8px; position: relative; cursor: pointer; }
+  .music-bar-fill { height: 100%; width: var(--mprog, 0%); background: #fff; border-radius: 2px; }
+  .music-controls { display: flex; align-items: center; gap: 16px; margin-top: 10px; }
+  .music-btn {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.08);
+    color: #fff; font-size: 13px; display: grid; place-items: center;
+    cursor: pointer; line-height: 1;
+  }
+  .music-btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.3); }
+  .music-btn:active { transform: scale(0.92); }
+  .music-btn.play { width: 40px; height: 40px; font-size: 16px; background: #fff; color: #000; border-color: #fff; }
+  .music-btn.play.paused { background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.3); }
+
+  /* ========================================================================
+     Generic / live-activity panel
+     ======================================================================== */
+  .panel-generic { padding: 12px 16px; gap: 8px; }
+  .generic-indicator {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #22c55e; box-shadow: 0 0 10px #22c55e;
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
+
+  /* ========================================================================
+     Battery panel
+     ======================================================================== */
+  .panel-battery { padding: 12px 16px; gap: 10px; }
+  .battery-chip {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 14px; border-radius: 12px;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+  .battery-icon {
+    width: 30px; height: 18px; border: 2px solid #fff; border-radius: 6px;
+    position: relative; flex-shrink: 0;
+  }
+  .battery-icon::after {
+    content: ""; position: absolute; top: -4px; right: -7px; width: 7px; height: 6px;
+    background: #fff; border-top-right-radius: 2px; border-bottom-right-radius: 2px;
+  }
+  .battery-fill {
+    position: absolute; inset: 2px; border-radius: 4px;
+    background: var(--bcolor, #22c55e); width: var(--bwidth, 60%);
+    box-shadow: 0 0 12px var(--bcolor, #22c55e);
+  }
+  .battery-bolt {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 10px; height: 10px; background: #fff;
+    clip-path: polygon(50% 0%, 0% 100%, 50% 70%, 100% 70%, 100% 0%, 50% 30%);
+    opacity: var(--boltop, 0);
+  }
+  .battery-text { font-size: 15px; font-weight: 600; }
+  .battery-label { font-size: 12px; color: rgba(255,255,255,0.7); }
+  .battery-low .battery-fill { background: #ef4444; box-shadow-color: #ef4444; }
+
+  /* ========================================================================
+     Timer / countdown panel
+     ======================================================================== */
+  .panel-timer { padding: 12px 16px; gap: 10px; }
+  .timer-big { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .timer-label { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.85); }
+  .timer-controls { display: flex; gap: 8px; margin-top: 4px; }
+  .timer-btn {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.08); color: #fff;
+    font-size: 12px; display: grid; place-items: center; cursor: pointer;
+  }
+  .timer-btn:hover { background: rgba(255,255,255,0.16); }
+
+  /* ========================================================================
+     Incoming call panel
+     ======================================================================== */
+  .panel-call { padding: 12px 16px; gap: 12px; }
+  .call-avatar {
+    width: 56px; height: 56px; border-radius: 16px;
+    background: radial-gradient(circle at 30% 30%, #4f46e5, #1e1e1e);
+    border: 1px solid rgba(255,255,255,0.12);
+    display: grid; place-items: center; font-size: 26px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  .caller-name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .caller-sub { font-size: 13px; color: rgba(255,255,255,0.7); }
+  .call-actions { display: flex; gap: 10px; margin-top: 6px; }
+  .call-btn {
+    width: 36px; height: 36px; border-radius: 50%;
+    border: none; color: #fff; font-size: 14px;
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .call-decline { background: rgba(239,68,68,0.2); border: 1px solid rgba(239,68,68,0.35); color: #fca5a5; }
+  .call-decline:hover { background: rgba(239,68,68,0.35); color: #fff; }
+  .call-accept { background: rgba(34,197,94,0.2); border: 1px solid rgba(34,197,94,0.35); color: #86efac; }
+  .call-accept:hover { background: rgba(34,197,94,0.35); color: #fff; }
+
+  /* ========================================================================
+     Volume / brightness panel
+     ======================================================================== */
+  .panel-level { padding: 10px 16px; gap: 10px; }
+  .level-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+  .level-icon { font-size: 16px; width: 20px; text-align: center; color: rgba(255,255,255,0.8); }
+  .level-slider {
+    flex: 1; height: 6px; background: rgba(255,255,255,0.12);
+    border-radius: 3px; overflow: hidden; position: relative; cursor: pointer;
+  }
+  .level-slider-fill { height: 100%; width: var(--lvlpct, 60%); background: #fff; border-radius: 3px; box-shadow: 0 0 10px rgba(255,255,255,0.5); }
+  .level-pct { font-size: 14px; font-weight: 600; min-width: 28px; text-align: right; }
+
+  /* ========================================================================
+     AirDrop / file transfer panel
+     ======================================================================== */
+  .panel-airdrop { padding: 12px 16px; gap: 10px; }
+  .ad-avatar {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    display: grid; place-items: center; font-size: 20px; font-weight: 700;
+  }
+  .ad-info { flex: 1; min-width: 0; text-align: left; }
+  .ad-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ad-status { font-size: 12px; color: rgba(255,255,255,0.7); }
+  .ad-bar { height: 5px; background: rgba(255,255,255,0.12); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .ad-bar-fill { height: 100%; width: var(--adpct, 0%); background: #22d3ee; border-radius: 3px; box-shadow: 0 0 12px #22d3ee; }
+
+  /* ========================================================================
+     Notification preview panel
+     ======================================================================== */
+  .panel-notif { padding: 10px 14px; gap: 10px; flex-direction: row; align-items: center; }
+  .notif-app {
+    width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+    background: linear-gradient(135deg, #6366f1, #a855f7);
+    display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px;
+    box-shadow: 0 4px 12px rgba(99,102,241,0.45);
+  }
+  .notif-text { flex: 1; min-width: 0; text-align: left; }
+  .notif-appname { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.9); }
+  .notif-msg { font-size: 13px; color: rgba(255,255,255,0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .notif-dismiss {
+    width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.06); color: #fff; font-size: 12px;
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+  }
+  .notif-dismiss:hover { background: rgba(255,255,255,0.14); }
+
+  /* ========================================================================
+     Expansion chevron (right side of pill when expanded)
+     ======================================================================== */
+  .chevron {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%) rotate(0deg);
+    width: 10px; height: 10px; border-right: 2px solid rgba(255,255,255,0.55);
+    border-bottom: 2px solid rgba(255,255,255,0.55);
+    pointer-events: none; opacity: 0; transition: opacity 0.2s ease, transform 0.25s ease;
+  }
+  .chevron.show { opacity: 1; transform: translateY(-50%) rotate(45deg); }
+
+  /* ========================================================================
+     Active pulse ring behind pill (high priority / incoming call)
+     ======================================================================== */
+  .pulse-ring {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 100%; height: 100%; border-radius: inherit;
+    border: 1px solid rgba(255,255,255,0.35);
+    opacity: 0; animation: none; pointer-events: none; z-index: 0;
+  }
+  .pulse-ring.active {
+    opacity: 1; animation: ringPulse 2s ease-in-out infinite;
+  }
+  @keyframes ringPulse {
+    0% { transform: translate(-50%, -50%) scale(1); opacity: 0.7; }
+    50% { transform: translate(-50%, -50%) scale(1.35); opacity: 0; }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 0.7; }
+  }
+
+  /* ========================================================================
+     Dismiss backdrop (click outside to collapse)
+     ======================================================================== */
+  .backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.15);
+    z-index: 950; opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .backdrop.visible { opacity: 1; pointer-events: auto; }
+
+  /* ========================================================================
+     Demo control panel (bottom, collapsible — does not interfere with island)
+     ======================================================================== */
+  .demo {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    width: min(94vw, 700px); background: rgba(20,20,20,0.85);
+    border: 1px solid rgba(255,255,255,0.10); border-radius: 16px;
+    backdrop-filter: blur(20px); padding: 16px 18px; z-index: 900;
+    display: none; color: #fff; font-size: 13px;
+  }
+  .demo.shown { display: block; }
+  .demo h2 { font-size: 15px; font-weight: 700; margin-bottom: 10px; letter-spacing: -0.01em; color: #fff; }
+  .demo h2 .accent { color: #22d3ee; }
+  .demo .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+  .demo-btn {
+    width: 100%; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06);
+    color: #fff; font-size: 12.5px; font-weight: 500; text-align: left; cursor: pointer;
+  }
+  .demo-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.3); }
+  .demo-btn.active { background: rgba(34,211,238,0.2); border-color: #22d3ee; color: #22d3ee; }
+  .demo-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .demo-row label { color: rgba(255,255,255,0.65); font-size: 12px; flex-shrink: 0; }
+  .demo-slider { flex: 1; height: 4px; background: rgba(255,255,255,0.15); border-radius: 2px; overflow: hidden; cursor: pointer; position: relative; }
+  .demo-slider-fill { height: 100%; width: 50%; background: #fff; border-radius: 2px; }
+  .demo-toggle {
+    position: relative; width: 40px; height: 22px; border-radius: 11px;
+    background: rgba(255,255,255,0.15); border: none; cursor: pointer;
+  }
+  .demo-toggle .knob {
+    position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    background: #fff; border-radius: 50%; transition: transform 0.2s ease;
+  }
+  .demo-toggle.on { background: #22c55e; }
+  .demo-toggle.on .knob { transform: translateX(18px); }
+  .demo-hint { margin-top: 10px; font-size: 11.5px; color: rgba(255,255,255,0.5); line-height: 1.5; }
+  .demo-open {
+    position: fixed; bottom: 14px; right: 14px; z-index: 900;
+    width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(20,20,20,0.75); backdrop-filter: blur(12px);
+    color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center;
+    cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+  }
+  .demo-open:hover { border-color: rgba(255,255,255,0.4); }
+
+  /* ========================================================================
+     Utilities
+     ======================================================================== */
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0,0,0,0); border: 0;
+  }
+  .hidden { display: none !important; }
+
+  /* Responsive: narrower island on small screens */
+  @media (max-width: 480px) {
+    .island { --iw: 108px; --ih: 32px; --ir: 16px; }
+    .panel-expanded { padding: 10px 12px; }
+    .exp-time { font-size: 19px; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- island stage -->
+  <div class="island-stage" id="islandStage">
+    <div class="island" id="island" role="region" aria-label="Dynamic Island" aria-expanded="false" aria-busy="false">
+      <div class="pulse-ring" id="pulseRing"></div>
+      <div class="indicator" id="indicator"></div>
+      <div class="chevron" id="chevron"></div>
+      <div class="viewport" id="viewport">
+        <!-- panels injected by JS -->
+      </div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <!-- demo panel -->
+  <div class="demo-open" id="demoOpen" title="Open demo controls">≡</div>
+  <div class="demo" id="demo">
+    <h2>Dynamic Island <span class="accent">Demo</span></h2>
+    <div class="grid" id="demoGrid"></div>
+    <div class="demo-row"><label>Volume</label><div class="demo-slider" id="sliderVol"><div class="demo-slider-fill"></div></div><span id="labVol">60%</span></div>
+    <div class="demo-row"><label>Brightness</label><div class="demo-slider" id="sliderBri"><div class="demo-slider-fill"></div></div><span id="labBri">75%</span></div>
+    <div class="demo-row"><label>Music playing</label><button class="demo-toggle" id="togMusic" type="button"><span class="knob"></span><span class="sr-only">Music playing toggle</span></button></div>
+    <div class="demo-hint">Every state above is functional: click buttons, drag sliders, and watch the island expand, morph, and update in real time. Click the island or backdrop to collapse.</div>
+  </div>
+
+<script>
+/* ========================================================================
+   Spring physics engine (damped harmonic oscillator)
+   Drives pill width/height/radius and content entrance for fluid, glitch-free morphing.
+   ======================================================================== */
+class Spring {
+  constructor({ stiffness = 110, damping = 20, mass = 1 } = {}) {
+    this.stiffness = stiffness;
+    this.damping = damping;
+    this.mass = mass;
+    this.value = 0;
+    this.target = 0;
+    this.velocity = 0;
+  }
+  setTarget(t) { this.target = t; }
+  set(v) { this.value = v; this.target = v; this.velocity = 0; }
+  get isSettled() { return Math.abs(this.target - this.value) < 0.005 && Math.abs(this.velocity) < 0.02; }
+  step(dt) {
+    const force = -(this.value - this.target) * this.stiffness;
+    const drag = -this.velocity * this.damping;
+    const acc = (force + drag) / this.mass;
+    this.velocity += acc * dt;
+    this.value += this.velocity * dt;
+    return this;
+  }
+}
+
+/* ========================================================================
+   App state (mirrors orbit-island IslandManager semantics in JS)
+   ======================================================================== */
+const MAX_QUEUE = 16;
+const PRIORITY = { low: 0, normal: 1, high: 2 };
+
+const state = {
+  view: 'collapsed',            // collapsed | expanded
+  activity: null,               // null | music | liveactivity | battery | timer | call | volume | brightness | airdrop | notification | expanded
+  queue: [],                    // {id, priority, content, createdAt, autoDismiss}
+  activeId: null,
+  nowPlaying: null,             // {title, artist, cover, playing, position, length, volume, player}
+  timer: null,                  // {label, duration, started, pausedRemaining}
+  battery: { percent: 72, status: 'discharging' }, // charging | discharging | full | null
+  level: { volume: 60, brightness: 75 },
+  airdrop: null,                // {name, direction, percent, done}
+  notif: null,                  // {app, title, message, id}
+  system: null,                 // {cpu, ram}
+  ticking: false,
+  lastTime: null,
+  autoDismissId: null,
+};
+
+/* ========================================================================
+   Refs
+   ======================================================================== */
+const $ = (id) => document.getElementById(id);
+const $island = $('island');
+const $pill = $('pill') || null; // pill is the island itself
+const $indicator = $('indicator');
+const $chevron = $('chevron');
+const $viewport = $('viewport');
+const $pulseRing = $('pulseRing');
+const $backdrop = $('backdrop');
+const $demoOpen = $('demoOpen');
+const $demo = $('demo');
+
+/* ========================================================================
+   Animated values (spring driven)
+   ======================================================================== */
+const anim = {
+  width: new Spring({ stiffness: 130, damping: 22 }),
+  height: new Spring({ stiffness: 130, damping: 22 }),
+  radius: new Spring({ stiffness: 130, damping: 22 }),
+  panelOpacity: new Spring({ stiffness: 140, damping: 24 }),
+};
+anim.width.set(128);
+anim.height.set(36);
+anim.radius.set(18);
+
+/* target sizes per activity */
+const SIZE = {
+  collapsed: { w: 128, h: 36, r: 18 },
+  expanded:  { w: 320, h: 150, r: 20 },
+  music:     { w: 340, h: 170, r: 22 },
+  liveactivity: { w: 300, h: 120, r: 20 },
+  battery:   { w: 240, h: 110, r: 20 },
+  timer:     { w: 260, h: 140, r: 22 },
+  call:      { w: 300, h: 180, r: 24 },
+  volume:    { w: 260, h: 100, r: 20 },
+  brightness:{ w: 260, h: 100, r: 20 },
+  airdrop:   { w: 300, h: 140, r: 22 },
+  notification: { w: 300, h: 110, r: 20 },
+};
+
+/* ========================================================================
+   Queue / priority management (mirrors orbit-island)
+   ======================================================================== */
+function nowMs() { return performance.now() + 1000000; } // fake epoch offset fine
+
+function enqueue(notif) {
+  // high priority preempts active
+  if (notif.priority === 'high') {
+    if (state.activeId !== null) {
+      const cur = state.queue.find(n => n.id === state.activeId);
+      // move active back to front of queue if it exists
+      state.queue.unshift({ ...state.notifications[state.activeId] });
+      state.activeId = null;
+    }
+    state.activeId = notif.id;
+    state.notifications[notif.id] = notif;
+    expandFor(notif.content.type);
+    scheduleAutoDismiss(notif);
+    return;
+  }
+  state.queue.push(notif);
+  state.notifications[notif.id] = notif;
+  if (state.queue.length > MAX_QUEUE) state.queue.shift();
+  if (state.activeId === null) promoteNext();
+}
+
+const state.notifications = {};
+
+function promoteNext() {
+  const next = state.queue.shift();
+  if (!next) return;
+  state.activeId = next.id;
+  expandFor(next.content.type);
+  scheduleAutoDismiss(next);
+}
+
+function dismiss(id) {
+  if (state.activeId === id) {
+    state.activeId = null;
+    $viewport.innerHTML = '';
+    setView('collapsed');
+    promoteNext();
+    return;
+  }
+  state.queue = state.queue.filter(n => n.id !== id);
+}
+
+function dismissActive() {
+  if (state.activeId === null) return;
+  const id = state.activeId;
+  state.activeId = null;
+  $viewport.innerHTML = '';
+  setView('collapsed');
+  promoteNext();
+}
+
+function scheduleAutoDismiss(n) {
+  if ($('autoDismissId')) clearTimeout($('autoDismissId')); // not used
+  if (state.autoDismissId) clearTimeout(state.autoDismissId);
+  if (n.autoDismissMs != null) {
+    state.autoDismissId = setTimeout(() => {
+      if (state.activeId === n.id) dismissActive();
+    }, n.autoDismissMs);
+  }
+}
+
+/* ========================================================================
+   View & expansion control
+   ======================================================================== */
+function setView(view) {
+  state.view = view;
+  $island.setAttribute('aria-expanded', view === 'expanded');
+  if (view === 'expanded') {
+    $backdrop.classList.add('visible');
+    $chevron.classList.add('show');
+  } else {
+    $backdrop.classList.remove('visible');
+    $chevron.classList.remove('show');
+  }
+}
+
+function expandFor(type) {
+  // context-aware expansion: high-priority / call / timer / airdrop / battery-low expand
+  const shouldExpand = ['call','timer','airdrop','notification','liveactivity','battery','music'].includes(type);
+  // music and battery expand only when active item exists
+  if (shouldExpand) setView('expanded');
+}
+
+function collapse() {
+  if (state.view === 'collapsed') return;
+  setView('collapsed');
+  // keep active content but visually collapse panel
+  $viewport.querySelectorAll('.panel').forEach(p => p.classList.remove('visible'));
+  $indicator.style.opacity = '1';
+}
+
+/* ========================================================================
+   Panel rendering
+   ======================================================================== */
+function clearPanels() {
+  $viewport.innerHTML = '';
+  $indicator.style.opacity = '1';
+}
+
+function showPanel(cls, html) {
+  clearPanels();
+  const div = document.createElement('div');
+  div.className = `panel ${cls}`;
+  div.innerHTML = html;
+  $viewport.appendChild(div);
+  // spring-fade entrance
+  anim.panelOpacity.set(0);
+  requestAnimationFrame(() => {
+    div.classList.add('visible');
+  });
+  $indicator.style.opacity = '0';
+}
+
+/* ---- music ---- */
+function renderMusic() {
+  const np = state.nowPlaying;
+  if (!np) return;
+  const pct = np.length ? Math.round((np.position / np.length) * 100) : 0;
+  const cover = np.cover ? `<img src="${escapeHtml(np.cover)}" alt="cover">` : `<div class="fallback"></div>`;
+  const playBtn = np.playing
+    ? `<button class="music-btn play" onclick="app.togglePlay()"><span class="sr-only">Pause</span>❚❚</button>`
+    : `<button class="music-btn play paused" onclick="app.togglePlay()"><span class="sr-only">Play</span>▶</button>`;
+  const html = `
+    <div class="music-cover">${cover}</div>
+    <div class="music-info">
+      <div class="music-title">${escapeHtml(np.title)}</div>
+      <div class="music-artist">${escapeHtml(np.artist)}</div>
+      <div class="music-bar" onclick="app.seekMusic(event)">
+        <div class="music-bar-fill" style="--mprog:${pct}%"></div>
+      </div>
+    </div>
+    <div class="music-controls">
+      <button class="music-btn" onclick="app.prevTrack()"><span class="sr-only">Previous</span>⏮</button>
+      ${playBtn}
+      <button class="music-btn" onclick="app.nextTrack()"><span class="sr-only">Next</span>⏭</button>
+    </div>
+  `;
+  showPanel('panel-music', html);
+  $island.setAttribute('aria-label', `Now playing ${np.title} by ${np.artist}`);
+}
+
+/* ---- expanded (time/date) ---- */
+function renderExpanded() {
+  const d = new Date();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const date = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const html = `
+    <div class="panel-expanded">
+      <div class="exp-row">
+        <div class="exp-time" id="liveTime">${time}</div>
+        <div class="exp-date" id="liveDate">${date}</div>
+      </div>
+      <div class="exp-toggles">
+        <div class="exp-toggle" onclick="app.toggleDoNotDisturb()"><div class="dot" style="background:#a1a1aa"></div>Focus</div>
+        <div class="exp-toggle" onclick="app.toggleAirplane()"><div class="dot" style="background:#a1a1aa"></div>Offline</div>
+      </div>
+    </div>
+  `;
+  showPanel('panel-expanded', html);
+  $island.setAttribute('aria-label', `Expanded island, ${time}, ${date}`);
+}
+
+/* ---- live activity ---- */
+function renderLiveActivity() {
+  const la = state.notifications[state.activeId];
+  if (!la) return;
+  const c = la.content;
+  const html = `
+    <div class="panel-generic">
+      <div class="generic-indicator"></div>
+      <div class="title">${escapeHtml(c.title || 'Live Activity')}</div>
+      ${c.subtitle ? `<div class="subtitle">${escapeHtml(c.subtitle)}</div>` : ''}
+      <div class="hint">${escapeHtml(c.hint || 'Tap to view')}</div>
+    </div>
+  `;
+  showPanel('panel-generic', html);
+  $island.setAttribute('aria-label', c.title);
+}
+
+/* ---- battery ---- */
+function renderBattery() {
+  const b = state.battery;
+  const charging = b.status === 'charging';
+  const low = b.percent <= 20 && b.status !== 'charging';
+  const pct = Math.max(0, Math.min(100, b.percent));
+  const color = charging ? '#34d399' : (low ? '#ef4444' : '#22c55e');
+  const bolt = charging ? 1 : 0;
+  const html = `
+    <div class="panel-battery ${low ? 'battery-low' : ''}">
+      <div class="battery-chip">
+        <div class="battery-icon">
+          <div class="battery-fill" style="--bcolor:${color}; --bwidth:${pct}%"></div>
+          ${charging ? '<div class="battery-bolt" style="--boltop:1"></div>' : ''}
+        </div>
+        <div>
+          <div class="battery-text">${pct}%</div>
+          <div class="battery-label">${charging ? 'Charging' : low ? 'Low battery' : b.status}</div>
+        </div>
+      </div>
+    </div>
+  `;
+  showPanel('panel-battery', html);
+  $island.setAttribute('aria-label', `Battery ${pct} percent, ${charging ? 'charging' : 'not charging'}`);
+}
+
+/* ---- timer ---- */
+function renderTimer() {
+  const t = state.timer;
+  if (!t) return;
+  const remaining = t.pausedRemaining != null ? t.pausedRemaining : Math.max(0, t.duration - (nowMs() - t.started));
+  const mins = Math.floor(remaining / 60000);
+  const secs = Math.floor((remaining % 60000) / 1000);
+  const time = `${mins}:${secs.toString().padStart(2,'0')}`;
+  const pct = t.duration ? Math.round(((t.duration - remaining) / t.duration) * 100) : 0;
+  const paused = t.pausedRemaining != null;
+  const html = `
+    <div class="panel-timer">
+      <div class="timer-big" id="liveTimer">${time}</div>
+      <div class="timer-label">${escapeHtml(t.label)}</div>
+      <div class="timer-controls">
+        <button class="timer-btn" onclick="app.toggleTimer()"><span class="sr-only">${paused ? 'Resume' : 'Pause'} timer</span>${paused ? '▶' : '⏸'}</button>
+        <button class="timer-btn" onclick="app.cancelTimer()"><span class="sr-only">Cancel timer</span>✕</button>
+      </div>
+    </div>
+  `;
+  showPanel('panel-timer', html);
+  $island.setAttribute('aria-label', `Timer ${t.label}, ${time} remaining`);
+}
+
+/* ---- incoming call ---- */
+function renderCall() {
+  const call = state.notifications[state.activeId];
+  if (!call) return;
+  const c = call.content;
+  const html = `
+    <div class="panel-call">
+      <div class="call-avatar">${escapeHtml(c.initials || '?')}</div>
+      <div class="caller-name">${escapeHtml(c.from || 'Incoming Call')}</div>
+      <div class="caller-sub">${escapeHtml(c.sub || '')}</div>
+      <div class="call-actions">
+        <button class="call-btn call-decline" onclick="app.endCall()"><span class="sr-only">Decline</span>✕</button>
+        <button class="call-btn call-accept" onclick="app.acceptCall()"><span class="sr-only">Accept</span>✓</button>
+      </div>
+    </div>
+  `;
+  showPanel('panel-call', html);
+  $island.setAttribute('aria-label', `Incoming call from ${c.from}`);
+}
+
+/* ---- volume / brightness ---- */
+function renderLevel(kind) {
+  const lvl = state.level[kind];
+  const icon = kind === 'volume'
+    ? (lvl > 66 ? '🔊' : lvl > 0 ? '🔉' : '🔈')
+    : (lvl > 66 ? '🔆' : lvl > 0 ? '🔅' : '🌑');
+  const label = kind === 'volume' ? 'Volume' : 'Brightness';
+  const html = `
+    <div class="panel-level">
+      <div class="level-row">
+        <div class="level-icon">${icon}</div>
+        <div class="level-slider" onclick="app.set${kind.charAt(0).toUpperCase()+kind.slice(1)}(event)">
+          <div class="level-slider-fill" style="--lvlpct:${lvl}%"></div>
+        </div>
+        <div class="level-pct" id="pct${kind}">${lvl}%</div>
+      </div>
+      <div class="tag">${label}</div>
+    </div>
+  `;
+  showPanel(`panel-${kind}`, html);
+  $island.setAttribute('aria-label', `${label} ${lvl} percent`);
+}
+
+/* ---- airdrop ---- */
+function renderAirDrop() {
+  const a = state.airdrop;
+  if (!a) return;
+  const dir = a.direction === 'sending' ? 'Sending to' : 'Receiving from';
+  const html = `
+    <div class="panel-airdrop">
+      <div style="display:flex;align-items:center;gap:10px;width:100%">
+        <div class="ad-avatar">${escapeHtml(a.initials || 'A')}</div>
+        <div class="ad-info">
+          <div class="ad-name">${escapeHtml(a.name)}</div>
+          <div class="ad-status">${dir} · ${a.done ? 'Completed' : Math.round(a.percent)+'%'}</div>
+        </div>
+      </div>
+      <div class="ad-bar" style="width:100%"><div class="ad-bar-fill" style="--adpct:${a.percent}%"></div></div>
+      <div class="hint">${a.done ? 'Transfer complete' : 'Tap to view in Files'}</div>
+    </div>
+  `;
+  showPanel('panel-airdrop', html);
+}
+
+/* ---- notification preview ---- */
+function renderNotification() {
+  const n = state.notif;
+  if (!n) return;
+  const html = `
+    <div class="panel-notif">
+      <div class="notif-app">${escapeHtml(n.app.charAt(0).toUpperCase())}</div>
+      <div class="notif-text">
+        <div class="notif-appname">${escapeHtml(n.app)}</div>
+        <div class="notif-msg">${escapeHtml(n.message)}</div>
+      </div>
+      <button class="notif-dismiss" onclick="app.dismissNotif()"><span class="sr-only">Dismiss</span>✕</button>
+    </div>
+  `;
+  showPanel('panel-notif', html);
+  $island.setAttribute('aria-label', `Notification from ${n.app}: ${n.message}`);
+}
+
+/* ========================================================================
+   Main render loop: chooses panel based on active activity
+   ======================================================================== */
+function render() {
+  // if collapsed and there's an active high-priority item, auto-expand
+  if (state.activeId !== null && state.view === 'collapsed') {
+    const n = state.notifications[state.activeId];
+    if (n && n.priority === 'high') setView('expanded');
+  }
+
+  const active = state.activeId !== null ? state.notifications[state.activeId] : null;
+
+  if (state.view === 'expanded') {
+    $indicator.style.opacity = '0';
+  } else {
+    $indicator.style.opacity = '1';
+    $chevron.classList.remove('show');
+    $backdrop.classList.remove('visible');
+  }
+
+  // ring for call / high priority
+  const showRing = (active && (active.content.type === 'call' || active.priority === 'high')) || (state.timer && !state.timer.pausedRemaining);
+  $pulseRing.classList.toggle('active', showRing);
+
+  if (state.activity === 'music' && state.nowPlaying) renderMusic();
+  else if (state.activity === 'timer' && state.timer) renderTimer();
+  else if (state.activity === 'call' && active) renderCall();
+  else if (state.activity === 'volume') renderLevel('volume');
+  else if (state.activity === 'brightness') renderLevel('brightness');
+  else if (state.activity === 'airdrop' && state.airdrop) renderAirDrop();
+  else if (state.activity === 'notification' && state.notif) renderNotification();
+  else if (state.activity === 'liveactivity' && active) renderLiveActivity();
+  else if (state.activity === 'battery') renderBattery();
+  else if (state.view === 'expanded') renderExpanded();
+  else {
+    // collapsed idle: nothing in viewport
+    if ($viewport.children.length === 0) $viewport.innerHTML = '';
+  }
+}
+
+/* ========================================================================
+   Animation tick
+   ======================================================================== */
+function tick(t) {
+  if (!state.lastTime) state.lastTime = t;
+  const dt = Math.min((t - state.lastTime) / 1000, 1/30);
+  state.lastTime = t;
+
+  const target = SIZE[state.activity || (state.view === 'expanded' ? 'expanded' : 'collapsed')] || SIZE.collapsed;
+  anim.width.setTarget(target.w);
+  anim.height.setTarget(target.h);
+  anim.radius.setTarget(target.r);
+
+  anim.width.step(dt);
+  anim.height.step(dt);
+  anim.radius.step(dt);
+
+  $island.style.setProperty('--iw', Math.round(anim.width.value) + 'px');
+  $island.style.setProperty('--ih', Math.round(anim.height.value) + 'px');
+  $island.style.setProperty('--ir', Math.round(anim.radius.value) + 'px');
+
+  // update viewport clip radius
+  $viewport.style.setProperty('--ir', Math.round(anim.radius.value) + 'px');
+
+  // timer countdown
+  if (state.timer && state.timer.pausedRemaining == null && state.view !== 'collapsed') {
+    const remaining = Math.max(0, state.timer.duration - (nowMs() - state.timer.started));
+    if (remaining <= 0) {
+      // timer done -> high priority notification
+      state.timer = null;
+      enqueue({
+        id: nextId(), priority: 'high', createdAt: nowMs(), autoDismissMs: 10000,
+        content: { type: 'timer_done', title: 'Timer finished', subtitle: 'Your timer is up', hint: 'Tap to dismiss' }
+      });
+      state.activity = 'liveactivity';
+    } else {
+      render();
+    }
+  }
+
+  // music progress simulation
+  if (state.nowPlaying && state.nowPlaying.playing && state.activity === 'music') {
+    state.nowPlaying.position = Math.min(state.nowPlaying.position + dt, state.nowPlaying.length || state.nowPlaying.position);
+    if (state.nowPlaying.position >= (state.nowPlaying.length || Infinity)) {
+      state.nowPlaying.position = 0; // loop
+    }
+    render();
+  }
+
+  requestAnimationFrame(tick);
+}
+
+/* ========================================================================
+   Public app API (bound to window for onclick handlers)
+   ======================================================================== */
+let nextSeq = 1;
+function nextId() { return nextSeq++; }
+
+const app = {
+  /* expand / collapse the island manually */
+  toggle() {
+    if (state.view === 'expanded') {
+      collapse();
+    } else {
+      setView('expanded');
+      renderExpanded();
+    }
+    render();
+  },
+  /* trigger any demo activity by type + optional payload */
+  trigger(type, payload = {}) {
+    state.activity = type;
+    setView('expanded');
+    switch (type) {
+      case 'music': {
+        state.nowPlaying = {
+          title: payload.title || 'Blinding Lights',
+          artist: payload.artist || 'The Weeknd',
+          cover: payload.cover || null,
+          playing: true,
+          position: payload.position || 42,
+          length: 200,
+          volume: 0.8,
+          player: 'Apple Music'
+        };
+        renderMusic();
+        break;
+      }
+      case 'liveactivity': {
+        enqueue({
+          id: nextId(), priority: 'normal', createdAt: nowMs(), autoDismissMs: 8000,
+          content: { type: 'liveactivity', title: payload.title || 'Delivery in progress', subtitle: payload.sub || 'Your order is on the way', hint: 'Tap to track' }
+        });
+        state.activity = 'liveactivity';
+        renderLiveActivity();
+        break;
+      }
+      case 'battery': {
+        state.battery = { percent: payload.percent ?? 28, status: payload.status ?? 'charging' };
+        renderBattery();
+        break;
+      }
+      case 'batterylow': {
+        state.battery = { percent: 12, status: 'discharging' };
+        renderBattery();
+        $pulseRing.classList.add('active');
+        break;
+      }
+      case 'timer': {
+        const dur = (payload.minutes ?? 5) * 60000;
+        state.timer = { label: payload.label ?? 'Focus', duration: dur, started: nowMs(), pausedRemaining: null };
+        renderTimer();
+        break;
+      }
+      case 'call': {
+        enqueue({
+          id: nextId(), priority: 'high', createdAt: nowMs(),
+          content: { type: 'call', from: payload.from || 'Alex Rivera', sub: 'Incoming call', initials: payload.initials || 'AR' }
+        });
+        state.activity = 'call';
+        renderCall();
+        break;
+      }
+      case 'volume': {
+        state.level.volume = payload.value ?? 60;
+        renderLevel('volume');
+        break;
+      }
+      case 'brightness': {
+        state.level.brightness = payload.value ?? 75;
+        renderLevel('brightness');
+        break;
+      }
+      case 'airdrop': {
+        state.airdrop = { name: payload.name || 'iPhone 15 Pro', direction: payload.direction || 'sending', percent: payload.percent ?? 34, initials: 'IP', done: false };
+        renderAirDrop();
+        // simulate progress
+        let p = state.airdrop.percent;
+        const iv = setInterval(() => {
+          p += 2;
+          if (!state.airdrop) { clearInterval(iv); return; }
+          state.airdrop.percent = Math.min(100, p);
+          renderAirDrop();
+          if (p >= 100) { state.airdrop.done = true; clearInterval(iv); renderAirDrop(); setTimeout(()=>{state.airdrop=null; render();}, 1500); }
+        }, 200);
+        break;
+      }
+      case 'notification': {
+        state.notif = { app: payload.app || 'Messages', message: payload.message || 'Hey, are we still on for tonight?', id: nextId() };
+        renderNotification();
+        break;
+      }
+      case 'expanded':
+        renderExpanded();
+        break;
+      default:
+        renderExpanded();
+    }
+    render();
+  },
+  /* dismiss currently active */
+  dismiss() { dismissActive(); render(); },
+  /* music controls */
+  togglePlay() {
+    if (!state.nowPlaying) return;
+    state.nowPlaying.playing = !state.nowPlaying.playing;
+    renderMusic();
+  },
+  prevTrack() { if (!state.nowPlaying) return; state.nowPlaying.position = 0; renderMusic(); },
+  nextTrack() { if (!state.nowPlaying) return; state.nowPlaying.position = 0; renderMusic(); },
+  seekMusic(ev) {
+    if (!state.nowPlaying || !state.nowPlaying.length) return;
+    const bar = ev.currentTarget;
+    const rect = bar.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    state.nowPlaying.position = x * state.nowPlaying.length;
+    renderMusic();
+  },
+  /* timer controls */
+  toggleTimer() {
+    if (!state.timer) return;
+    if (state.timer.pausedRemaining == null) {
+      state.timer.pausedRemaining = Math.max(0, state.timer.duration - (nowMs() - state.timer.started));
+    } else {
+      const rem = state.timer.pausedRemaining;
+      state.timer.started = nowMs() - (state.timer.duration - rem);
+      state.timer.pausedRemaining = null;
+    }
+    renderTimer();
+  },
+  cancelTimer() { state.timer = null; render(); },
+  /* call controls */
+  acceptCall() {
+    if (state.activeId !== null) { dismissActive(); }
+    state.activity = null;
+    render();
+  },
+  endCall() {
+    if (state.activeId !== null) { dismissActive(); }
+    state.activity = null;
+    render();
+  },
+  /* level controls */
+  setVolume(ev) {
+    const bar = ev.currentTarget; const rect = bar.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    state.level.volume = Math.round(x * 100);
+    renderLevel('volume');
+  },
+  setBrightness(ev) {
+    const bar = ev.currentTarget; const rect = bar.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    state.level.brightness = Math.round(x * 100);
+    renderLevel('brightness');
+  },
+  /* notification */
+  dismissNotif() { state.notif = null; render(); },
+  /* toggles in expanded */
+  toggleDoNotDisturb() { /* visual only */ },
+  toggleAirplane() { /* visual only */ },
+};
+window.app = app;
+
+/* ========================================================================
+   Event wiring
+   ======================================================================== */
+// click island -> toggle
+$island.addEventListener('click', (e) => {
+  if (e.target.closest('.music-btn') || e.target.closest('.timer-btn') ||
+      e.target.closest('.call-btn') || e.target.closest('.notif-dismiss') ||
+      e.target.closest('.exp-toggle') || e.target.closest('.level-slider')) return;
+  app.toggle();
+});
+// click backdrop -> collapse
+$backdrop.addEventListener('click', () => { collapse(); render(); });
+// escape key -> collapse
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { collapse(); render(); } });
+
+// demo open/close
+let demoShown = false;
+$demoOpen.addEventListener('click', () => {
+  demoShown = !demoShown;
+  $demo.classList.toggle('shown', demoShown);
+  $demoOpen.textContent = demoShown ? '✕' : '≡';
+});
+
+// demo grid builder
+function buildDemo() {
+  const grid = $('demoGrid');
+  const add = (label, type, payload, activeClass) => {
+    const b = document.createElement('button');
+    b.className = 'demo-btn' + (activeClass ? ' active' : '');
+    b.textContent = label;
+    b.onclick = () => { app.trigger(type, payload); };
+    grid.appendChild(b);
+  };
+  add('Music (playing)', 'music', { title: 'Blinding Lights', artist: 'The Weeknd' });
+  add('Live Activity', 'liveactivity', { title: 'Delivery in progress', sub: 'Your order is on the way' });
+  add('Battery Charging', 'battery', { percent: 84, status: 'charging' });
+  add('Low Battery', 'batterylow');
+  add('Timer 5:00', 'timer', { minutes: 5, label: 'Focus' });
+  add('Incoming Call', 'call', { from: 'Alex Rivera', initials: 'AR' });
+  add('Volume 60%', 'volume', { value: 60 });
+  add('Brightness 75%', 'brightness', { value: 75 });
+  add('AirDrop', 'airdrop', { name: 'iPhone 15 Pro', direction: 'sending', percent: 34 });
+  add('Notification', 'notification', { app: 'Messages', message: 'Hey, are we still on?' });
+  add('Expanded', 'expanded');
+}
+// wire sliders
+function wireSlider(id, setter, labId) {
+  const slider = $(id); const fill = slider.querySelector('.demo-slider-fill'); const lab = $(labId);
+  let active = false;
+  slider.addEventListener('mousedown', () => active = true);
+  window.addEventListener('mouseup', () => active = false);
+  window.addEventListener('mousemove', (e) => {
+    if (!active) return;
+    const rect = slider.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const pct = Math.round(x * 100);
+    fill.style.width = pct + '%';
+    lab.textContent = pct + '%';
+    setter({ value: pct });
+  });
+}
+buildDemo();
+wireSlider('sliderVol', app.setVolume, 'labVol');
+wireSlider('sliderBri', app.setBrightness, 'labBri');
+$('togMusic').addEventListener('click', (e) => {
+  const on = !$('togMusic').classList.toggle('on');
+  app.trigger('music', { title: 'Blinding Lights', artist: 'The Weeknd', playing: on });
+  render();
+});
+
+// helpers
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+// expose for browser-based functional verification
+window.__islandApp = app;
+
+// start loop
+requestAnimationFrame(tick);
+
+// auto-demo sequence on first load (optional, subtle)
+// Uncomment to run a demo loop:
+// setTimeout(() => app.trigger('music', {title:'Blinding Lights',artist:'The Weeknd'}), 1500);
+
+</script>
+</body>
+</html>

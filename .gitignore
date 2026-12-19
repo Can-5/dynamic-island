@@ -1,0 +1,6 @@
+# Built packages — produced by GitHub Actions / build-packages.sh, not committed
+*.tar.gz
+*.deb
+*.rpm
+*.AppImage
+pkg-out/
