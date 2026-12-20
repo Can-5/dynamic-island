@@ -451,7 +451,22 @@
     .panel-expanded { padding: 10px 12px; }
     .exp-time { font-size: 19px; }
   }
+
+  /* Notch modu: cercevesiz saydam Electron penceresi (?notch=1) */
+  html.notch body { background: transparent; }
+  html.notch body::before { display: none; }
+  html.notch .island-stage { top: 0; }
+  html.notch .island {
+    border-top: none;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-bottom-left-radius: var(--ir, 18px);
+    border-bottom-right-radius: var(--ir, 18px);
+  }
+  html.notch .demo, html.notch .demo-open { display: none !important; }
+  html.notch .backdrop { display: none; }
 </style>
+<script>if (new URLSearchParams(location.search).get('notch') === '1') document.documentElement.classList.add('notch');</script>
 </head>
 <body>
 
@@ -571,6 +586,11 @@ const SIZE = {
   airdrop:   { w: 300, h: 140, r: 22 },
   notification: { w: 300, h: 110, r: 20 },
 };
+
+/* Notch modu: ust kenara yaslanan daha genis, duz ustlu kapali hap */
+if (document.documentElement.classList.contains('notch')) {
+  SIZE.collapsed = { w: 196, h: 34, r: 17 };
+}
 
 /* ========================================================================
    Queue / priority management (mirrors orbit-island)
