@@ -178,6 +178,14 @@
   }
   .exp-toggle:hover { background: rgba(255,255,255,0.12); }
   .exp-toggle .dot { width: 7px; height: 7px; border-radius: 50%; }
+  .exp-stats { display: flex; flex-direction: column; gap: 5px; width: 100%; margin-top: 2px; }
+  .stat-row { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 100%; }
+  .stat-label { width: 92px; flex: none; color: rgba(255,255,255,0.55); font-weight: 500; }
+  .stat-bar { flex: 1; height: 5px; background: rgba(255,255,255,0.10); border-radius: 3px; overflow: hidden; }
+  .stat-fill { height: 100%; background: #f5a524; border-radius: 3px; transition: width .5s ease; }
+  .stat-fill.green { background: #30d158; }
+  .stat-val { width: 104px; flex: none; text-align: right; font-variant-numeric: tabular-nums; color: #fff; font-weight: 600; white-space: nowrap; }
+  .stat-text { flex: 1; color: #fff; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* ========================================================================
      Music panel
@@ -575,7 +583,7 @@ anim.radius.set(18);
 /* target sizes per activity */
 const SIZE = {
   collapsed: { w: 128, h: 36, r: 18 },
-  expanded:  { w: 320, h: 150, r: 20 },
+  expanded:  { w: 340, h: 240, r: 20 },
   music:     { w: 340, h: 170, r: 22 },
   liveactivity: { w: 300, h: 120, r: 20 },
   battery:   { w: 240, h: 110, r: 20 },
@@ -590,6 +598,7 @@ const SIZE = {
 /* Notch modu: ust kenara yaslanan daha genis, duz ustlu kapali hap */
 if (document.documentElement.classList.contains('notch')) {
   SIZE.collapsed = { w: 150, h: 30, r: 15 };
+  SIZE.expanded = { w: 340, h: 240, r: 20 };
 }
 
 /* ========================================================================
@@ -738,7 +747,57 @@ function renderMusic() {
   $island.setAttribute('aria-label', `Now playing ${np.title} by ${np.artist}`);
 }
 
-/* ---- expanded (time/date) ---- */
+/* ---- expanded (time/date + live system stats) ---- */
+function mockStats() {
+  return {
+    ramPct: 58, ramUsedGB: 9.1, ramTotalGB: 15.9, cpuPct: 23,
+    cpuTemp: 54, gpuTemp: 47, nowPlaying: null,
+    downloads: [
+      { name: 'SkyDive.Linux-0.1.4.rpm', sizeMB: 4.4 },
+      { name: 'ornek-proje.zip', sizeMB: 12.4 },
+    ],
+  };
+}
+
+function applyStats(s) {
+  if (!s) return;
+  state.systemStats = s;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = Math.max(0, Math.min(100, pct || 0)) + '%'; };
+  bar('statRamBar', s.ramPct);
+  bar('statCpuBar', s.cpuPct);
+  set('statRamVal', s.ramPct != null ? `%${Math.round(s.ramPct)} · ${s.ramUsedGB}G` : '—');
+  set('statCpuVal', s.cpuPct != null ? `%${Math.round(s.cpuPct)}` : '—');
+  const ct = s.cpuTemp != null ? Math.round(s.cpuTemp) + '°C' : '—';
+  const gt = s.gpuTemp != null ? Math.round(s.gpuTemp) + '°C' : '—';
+  set('statTemp', `${ct} / ${gt}`);
+  let song = '—';
+  if (s.nowPlaying && s.nowPlaying.title) {
+    song = s.nowPlaying.artist ? `${s.nowPlaying.title} — ${s.nowPlaying.artist}` : s.nowPlaying.title;
+  } else if (state.nowPlaying) {
+    song = `${state.nowPlaying.title} — ${state.nowPlaying.artist}`;
+  }
+  set('statSong', song);
+  const dl = document.getElementById('statDl');
+  if (dl) {
+    if (s.downloads && s.downloads.length) {
+      dl.textContent = s.downloads.map((d) => `${d.name} (${d.sizeMB} MB)`).join(' · ');
+      dl.title = s.downloads.map((d) => d.name).join('\n');
+    } else {
+      dl.textContent = '—';
+      dl.title = '';
+    }
+  }
+}
+
+function fetchStats() {
+  if (window.diStats && window.diStats.getStats) {
+    window.diStats.getStats().then(applyStats).catch(() => applyStats(mockStats()));
+  } else {
+    applyStats(mockStats());
+  }
+}
+
 function renderExpanded() {
   const d = new Date();
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -753,10 +812,18 @@ function renderExpanded() {
         <div class="exp-toggle" onclick="app.toggleDoNotDisturb()"><div class="dot" style="background:#a1a1aa"></div>Focus</div>
         <div class="exp-toggle" onclick="app.toggleAirplane()"><div class="dot" style="background:#a1a1aa"></div>Offline</div>
       </div>
+      <div class="exp-stats">
+        <div class="stat-row"><div class="stat-label">RAM</div><div class="stat-bar"><div class="stat-fill green" id="statRamBar" style="width:0%"></div></div><div class="stat-val" id="statRamVal">—</div></div>
+        <div class="stat-row"><div class="stat-label">CPU</div><div class="stat-bar"><div class="stat-fill" id="statCpuBar" style="width:0%"></div></div><div class="stat-val" id="statCpuVal">—</div></div>
+        <div class="stat-row"><div class="stat-label">Sıcaklık CPU/GPU</div><div class="stat-text" id="statTemp">—</div></div>
+        <div class="stat-row"><div class="stat-label">Çalan şarkı</div><div class="stat-text" id="statSong">—</div></div>
+        <div class="stat-row"><div class="stat-label">Son indirilenler</div><div class="stat-text" id="statDl">—</div></div>
+      </div>
     </div>
   `;
   showPanel('panel-expanded', html);
   $island.setAttribute('aria-label', `Expanded island, ${time}, ${date}`);
+  fetchStats();
 }
 
 /* ---- live activity ---- */
@@ -995,6 +1062,23 @@ function tick(t) {
       state.nowPlaying.position = 0; // loop
     }
     render();
+  }
+
+  // live clock + system stats while expanded panel is visible
+  const liveTimeEl = document.getElementById('liveTime');
+  if (liveTimeEl) {
+    const nd = new Date();
+    const ts = nd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (liveTimeEl.textContent !== ts) liveTimeEl.textContent = ts;
+    const liveDateEl = document.getElementById('liveDate');
+    if (liveDateEl) {
+      const ds = nd.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      if (liveDateEl.textContent !== ds) liveDateEl.textContent = ds;
+    }
+    if (!state.lastStatsAt || t - state.lastStatsAt > 2000) {
+      state.lastStatsAt = t;
+      fetchStats();
+    }
   }
 
   requestAnimationFrame(tick);
