@@ -3,11 +3,11 @@ const path = require('path');
 
 function createWindow() {
   const { width: screenWidth } = screen.getPrimaryDisplay().workAreaSize;
-  const winWidth = 560;
+  const winWidth = 420;
 
   const win = new BrowserWindow({
     width: winWidth,
-    height: 300,
+    height: 230,
     x: Math.round((screenWidth - winWidth) / 2),
     y: 0,
     frame: false,

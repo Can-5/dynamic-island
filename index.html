@@ -453,7 +453,7 @@
   }
 
   /* Notch modu: cercevesiz saydam Electron penceresi (?notch=1) */
-  html.notch body { background: transparent; }
+  html.notch, html.notch body { background: transparent; }
   html.notch body::before { display: none; }
   html.notch .island-stage { top: 0; }
   html.notch .island {
@@ -589,7 +589,7 @@ const SIZE = {
 
 /* Notch modu: ust kenara yaslanan daha genis, duz ustlu kapali hap */
 if (document.documentElement.classList.contains('notch')) {
-  SIZE.collapsed = { w: 196, h: 34, r: 17 };
+  SIZE.collapsed = { w: 150, h: 30, r: 15 };
 }
 
 /* ========================================================================
